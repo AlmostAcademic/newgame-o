@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Owl Rush: Sydney Standoff</title>
+  <style>
+    html, body { margin:0; padding:0; height:100%; background:#0b0f1a; font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, "Helvetica Neue", Arial, "Apple Color Emoji", "Segoe UI Emoji"; color:#e8ecf1; }
+    #gameContainer { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background: radial-gradient(1200px 800px at 50% 30%, #10182b 0%, #0b0f1a 60%, #05070c 100%); }
+    canvas { touch-action:none; outline:none; background: transparent; }
+
+    /* HUD */
+    #hud { position:fixed; left:0; top:0; right:0; display:flex; align-items:center; justify-content:space-between; padding:10px 12px; pointer-events:none; }
+    .hud-block { background: rgba(0,0,0,0.35); backdrop-filter: blur(8px); border:1px solid rgba(255,255,255,0.08); border-radius:14px; padding:8px 12px; margin:4px; box-shadow: 0 6px 18px rgba(0,0,0,0.25); pointer-events:auto; }
+    #stats { font-size: 14px; line-height:1.3; }
+
+    /* Touch controls */
+    #controls { position:fixed; left:0; right:0; bottom:0; display:flex; gap:10px; padding:12px; justify-content:space-between; align-items:flex-end; pointer-events:none; }
+    .btn { pointer-events:auto; -webkit-tap-highlight-color: transparent; user-select:none; background: rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15); border-radius:18px; padding:14px 18px; min-width:88px; text-align:center; font-weight:700; font-size:16px; box-shadow: 0 8px 20px rgba(0,0,0,0.35), inset 0 0 0 1px rgba(255,255,255,0.05); }
+    .btn:active { transform: translateY(1px); }
+    .btn.big { min-width:110px; padding:18px 24px; font-size:18px; }
+
+    /* Center overlays */
+    .overlay { position:fixed; inset:0; display:none; align-items:center; justify-content:center; }
+    .card { width:min(680px, 92vw); background: rgba(10,14,22,0.92); border:1px solid rgba(255,255,255,0.08); border-radius:22px; padding:18px; box-shadow: 0 24px 60px rgba(0,0,0,0.5); }
+    .card h1 { margin:8px 6px 6px 6px; font-size: clamp(22px, 5vw, 34px); }
+    .card p { margin:8px 6px 12px 6px; opacity:0.9; }
+    .options { display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:10px; }
+    .option { background: rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.10); border-radius:16px; padding:12px; cursor:pointer; }
+    .option:hover { background: rgba(255,255,255,0.09); }
+    .pill { display:inline-block; padding:4px 10px; border-radius:999px; background: rgba(0, 175, 255, 0.15); border: 1px solid rgba(0, 175, 255, 0.25); font-size:12px; letter-spacing:0.3px; }
+
+    a.link { color:#8ad0ff; text-decoration:none; border-bottom:1px dotted rgba(138,208,255,0.7); }
+  </style>
+</head>
+<body>
+  <div id="gameContainer"><canvas id="game" width="480" height="800" aria-label="Game canvas"></canvas></div>
+
+  <div id="hud">
+    <div class="hud-block" id="stats">
+      <div><strong>Owl Rush: Sydney Standoff</strong> <span class="pill">v1.0</span></div>
+      <div>Level: <span id="level">1</span> • Score: <span id="score">0</span> • Lives: <span id="lives">3</span></div>
+      <div>Gun: <span id="gunStats">DMG 1 • ROF 5/s • SPD 9</span></div>
+    </div>
+    <div class="hud-block">
+      <button class="btn" id="pauseBtn" aria-label="Pause/Resume (P)">⏸️ Pause</button>
+    </div>
+  </div>
+
+  <div id="controls">
+    <button class="btn big" id="leftBtn" aria-label="Move Left (←/A)">⬅️ Left</button>
+    <button class="btn big" id="shootBtn" aria-label="Shoot (Space)">🔫 Shoot</button>
+    <button class="btn big" id="rightBtn" aria-label="Move Right (→/D)">Right ➡️</button>
+  </div>
+
+  <!-- Upgrade overlay -->
+  <div class="overlay" id="upgradeOverlay" role="dialog" aria-modal="true">
+    <div class="card">
+      <h1>Choose an Upgrade</h1>
+      <p>You cleared the wave! Pick one perk before the owls regroup.</p>
+      <div class="options" id="upgradeOptions"></div>
+    </div>
+  </div>
+
+  <!-- Start / Game Over overlay -->
+  <div class="overlay" id="startOverlay" role="dialog" aria-modal="true" style="display:flex;">
+    <div class="card">
+      <h1>Owl Rush: Sydney Standoff</h1>
+      <p>You're <strong>Mia</strong>, a short brunette Sydneysider with unstoppable footwork, sprinting up Anzac Parade while a parliament of hostile owls descends. Move left/right and tap <em>shoot</em>. Survive waves, take down boss owls, and upgrade your kit.</p>
+      <div class="options">
+        <div class="option" id="startBtn"><strong>▶️ Start</strong><br/><small>Keyboard: A/←, D/→, Space. P to pause.</small></div>
+        <div class="option"><strong>Mobile Ready</strong><br/><small>Left / Shoot / Right buttons at the bottom.</small></div>
+        <div class="option"><strong>Shareable</strong><br/><small>Drop this <code>index.html</code> on GitHub Pages and it just works.</small></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (()=>{
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const statsEl = {
+      score: document.getElementById('score'),
+      level: document.getElementById('level'),
+      lives: document.getElementById('lives'),
+      gun: document.getElementById('gunStats')
+    };
+    const startOverlay = document.getElementById('startOverlay');
+    const upgradeOverlay = document.getElementById('upgradeOverlay');
+    const upgradeOptions = document.getElementById('upgradeOptions');
+
+    // Responsive canvas
+    function fitCanvas(){
+      const w = window.innerWidth, h = window.innerHeight;
+      // Maintain 9:16 aspect-ish while filling screen
+      const targetW = Math.min(w, h*9/16);
+      const targetH = Math.min(h, w*16/9);
+      canvas.style.width = targetW+'px';
+      canvas.style.height = targetH+'px';
+    }
+    window.addEventListener('resize', fitCanvas); fitCanvas();
+
+    // Game state
+    let running = false, paused = false, gameOver = false;
+    let level = 1, score = 0;
+    let roadScroll = 0;
+
+    const KEY = { left:false, right:false, shoot:false };
+
+    const world = {
+      width: 480, height: 800,
+      player: null,
+      bullets: [],
+      enemies: [],
+      particles: [],
+      pickups: [],
+      boss: null,
+      lives: 3,
+      waveCleared: false
+    };
+
+    // Audio (tiny beeps without external files)
+    const audio = {
+      ctx: null,
+      init(){
+        if(this.ctx) return;
+        try{ this.ctx = new (window.AudioContext||window.webkitAudioContext)(); }
+        catch(e){ /* no audio */ }
+      },
+      beep(freq=500, dur=0.05, vol=0.06){
+        if(!this.ctx) return;
+        const t = this.ctx.currentTime;
+        const o = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        o.frequency.value=freq; o.type='square';
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(vol, t+0.005);
+        g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+        o.connect(g).connect(this.ctx.destination);
+        o.start(t); o.stop(t+dur+0.01);
+      }
+    }
+
+    // Helper
+    function clamp(v,min,max){ return Math.max(min, Math.min(max, v)); }
+    function rand(a,b){ return a + Math.random()*(b-a); }
+
+    // Entities
+    class Player{
+      constructor(){
+        this.x = world.width/2; this.y = world.height*0.8;
+        this.w = 28; this.h = 36; // short silhouette
+        this.speed = 4.2;
+        // gun stats
+        this.damage = 1; this.bulletSpeed = 9; this.fireRate = 5; // per second
+        this.cooldown = 0;
+      }
+      update(dt){
+        let dx = 0;
+        if(KEY.left) dx -= 1;
+        if(KEY.right) dx += 1;
+        this.x += dx * this.speed * 60 * dt; // frame-rate independent
+        this.x = clamp(this.x, 30, world.width-30);
+        this.cooldown -= dt;
+        if((KEY.shoot || autoFireTouch) && this.cooldown <= 0){
+          this.shoot();
+        }
+      }
+      shoot(){
+        this.cooldown = 1/this.fireRate;
+        world.bullets.push(new Bullet(this.x, this.y - this.h/2, 0, -this.bulletSpeed, this.damage));
+        audio.beep(800, 0.04, 0.04);
+        // muzzle flash particles
+        for(let i=0;i<3;i++) world.particles.push(new Particle(this.x, this.y-this.h/2, rand(-0.4,0.4), rand(-2,-1), 10, '#ffd080'));
+      }
+      draw(){
+        // Character: short brunette girl — stylized avatar
+        // Hair
+        ctx.fillStyle = '#5a3d2b';
+        ctx.beginPath(); ctx.ellipse(this.x, this.y-24, 14, 10, 0, 0, Math.PI*2); ctx.fill();
+        // Head
+        ctx.fillStyle = '#f1c9a5';
+        ctx.beginPath(); ctx.arc(this.x, this.y-20, 8, 0, Math.PI*2); ctx.fill();
+        // Body
+        ctx.fillStyle = '#56a3ff';
+        ctx.fillRect(this.x-10, this.y-14, 20, 20);
+        // Legs (running)
+        ctx.fillStyle = '#333';
+        const t = performance.now()/120;
+        ctx.fillRect(this.x-12 + Math.sin(t)*2, this.y+6, 8, 16);
+        ctx.fillRect(this.x+4 - Math.sin(t)*2, this.y+6, 8, 16);
+        // Arms
+        ctx.fillStyle = '#f1c9a5';
+        ctx.fillRect(this.x-14, this.y-10, 8, 6);
+        ctx.fillRect(this.x+6, this.y-10, 8, 6);
+      }
+    }
+
+    class Bullet{
+      constructor(x,y,vx,vy,damage){ this.x=x; this.y=y; this.vx=vx; this.vy=vy; this.r=4; this.damage=damage; }
+      update(dt){ this.x += this.vx*60*dt; this.y += this.vy*60*dt; }
+      draw(){ ctx.fillStyle = '#ffe37b'; ctx.beginPath(); ctx.arc(this.x, this.y, this.r, 0, Math.PI*2); ctx.fill(); }
+    }
+
+    class Owl{
+      constructor(x,y,scale=1, hp=2, speed=1.8){
+        this.x=x; this.y=y; this.scale=scale; this.hp=hp; this.baseHP=hp; this.speed=speed; this.dead=false;
+        this.r = 16*scale; // collision radius
+        this.bob = Math.random()*Math.PI*2;
+      }
+      update(dt){
+        this.bob += dt*3;
+        this.y += (this.speed + Math.sin(this.bob)*0.2) * 60 * dt;
+        this.x += Math.sin(this.bob*0.7)*0.7 * this.scale;
+        if(this.y > world.height + 40) this.dead = true;
+      }
+      hit(dmg){ this.hp -= dmg; if(this.hp<=0){ this.dead=true; explode(this.x,this.y, this.scale); score += 10*this.scale; audio.beep(200,0.06,0.05);} }
+      draw(){
+        const s = this.scale;
+        // body
+        ctx.fillStyle = '#d9d6cf';
+        ctx.beginPath(); ctx.ellipse(this.x, this.y, 16*s, 20*s, 0, 0, Math.PI*2); ctx.fill();
+        // wings
+        ctx.fillStyle = '#b8b4ac';
+        ctx.beginPath(); ctx.ellipse(this.x-14*s, this.y, 10*s, 16*s, 0, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(this.x+14*s, this.y, 10*s, 16*s, 0, 0, Math.PI*2); ctx.fill();
+        // eyes
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(this.x-6*s, this.y-6*s, 5*s, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(this.x+6*s, this.y-6*s, 5*s, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#111';
+        ctx.beginPath(); ctx.arc(this.x-6*s, this.y-6*s, 2.5*s, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(this.x+6*s, this.y-6*s, 2.5*s, 0, Math.PI*2); ctx.fill();
+        // beak
+        ctx.fillStyle = '#ffb300';
+        ctx.beginPath(); ctx.moveTo(this.x, this.y-2*s); ctx.lineTo(this.x-4*s, this.y+3*s); ctx.lineTo(this.x+4*s, this.y+3*s); ctx.closePath(); ctx.fill();
+      }
+    }
+
+    class BossOwl extends Owl{
+      constructor(level){
+        const scale = 2 + level*0.3;
+        const hp = 30 + (level-1)*12;
+        super(world.width/2, -80*scale, scale, hp, 0.9);
+        this.phase = 0;
+      }
+      update(dt){
+        super.update(dt);
+        // Shoot feathers downward occasionally
+        if(Math.random() < 0.015){
+          // Feather salvo
+          for(let i=-2;i<=2;i++){
+            const b = new EnemyFeather(this.x, this.y+10*this.scale, i*1.6, rand(3.5,5.5));
+            world.enemies.push(b);
+          }
+        }
+      }
+      draw(){ super.draw();
+        // HP bar
+        const w = 220, h=8, x = world.width/2 - w/2, y = 58;
+        const pct = clamp(this.hp/this.baseHP, 0, 1);
+        ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = '#ff6b6b'; ctx.fillRect(x, y, w*pct, h);
+        ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.strokeRect(x, y, w, h);
+      }
+    }
+
+    class EnemyFeather{
+      constructor(x,y,vx,vy){ this.x=x; this.y=y; this.vx=vx; this.vy=vy; this.r=5; this.dead=false; }
+      update(dt){ this.x+=this.vx*60*dt; this.y+=this.vy*60*dt; if(this.y>world.height+20) this.dead=true; }
+      draw(){ ctx.fillStyle = '#9ad0ff'; ctx.beginPath(); ctx.ellipse(this.x, this.y, this.r*0.6, this.r, 0.4, 0, Math.PI*2); ctx.fill(); }
+    }
+
+    class Particle{
+      constructor(x,y,vx,vy,life,color){ this.x=x; this.y=y; this.vx=vx; this.vy=vy; this.life=life; this.color=color; this.dead=false; }
+      update(dt){ this.x+=this.vx*60*dt; this.y+=this.vy*60*dt; this.vy+=0.02; this.life -= 60*dt; if(this.life<=0) this.dead=true; }
+      draw(){ ctx.globalAlpha = Math.max(0, this.life/10); ctx.fillStyle=this.color; ctx.fillRect(this.x, this.y, 3, 3); ctx.globalAlpha=1; }
+    }
+
+    function explode(x,y,scale=1){
+      for(let i=0;i<24*scale;i++){
+        world.particles.push(new Particle(x, y, rand(-2.5,2.5), rand(-2.5,2.5), rand(6,16), '#ffd8a6'));
+      }
+    }
+
+    // Spawning
+    function spawnWave(){
+      world.enemies.length = 0; world.bullets.length = 0; world.particles.length = 0; world.pickups.length = 0; world.boss = null;
+      const n = 6 + Math.floor(level*1.2);
+      for(let i=0;i<n;i++){
+        const x = rand(40, world.width-40), y = rand(-600, -40);
+        const scale = rand(0.8, 1.4);
+        const hp = Math.round(scale*2 + level*0.4);
+        const sp = rand(1.6, 2.2) + level*0.05;
+        world.enemies.push(new Owl(x,y,scale,hp,sp));
+      }
+      world.waveCleared = false;
+    }
+
+    function spawnBoss(){
+      world.boss = new BossOwl(level);
+    }
+
+    // Road background (Sydney road vibes)
+    function drawRoad(dt){
+      // scrolling
+      roadScroll += 260*dt; // px per second
+      const laneW = world.width*0.7, laneX = (world.width-laneW)/2;
+      ctx.fillStyle = '#2f3947';
+      ctx.fillRect(laneX, 0, laneW, world.height);
+      // edges
+      ctx.fillStyle = '#4a5b6f';
+      ctx.fillRect(laneX-10, 0, 10, world.height);
+      ctx.fillRect(laneX+laneW, 0, 10, world.height);
+      // dashed center line
+      ctx.fillStyle = '#dfe7ef';
+      const dashH = 40, gap = 40; // total 80
+      const off = roadScroll % (dashH+gap);
+      for(let y=-off; y<world.height; y+=dashH+gap){ ctx.fillRect(world.width/2-4, y, 8, dashH); }
+      // ambient skyline silhouettes
+      ctx.fillStyle = '#0f1626';
+      for(let i=0;i<7;i++){
+        const x = i*80 + ((roadScroll*0.2)%80);
+        ctx.fillRect((x%world.width)-20, 40, 40, 20 + (i%3)*10);
+      }
+    }
+
+    // Upgrades
+    const upgrades = [
+      { key:'damage', label:'Damage +1', apply:p=>{p.damage+=1;}, desc:'Bullets hit harder.' },
+      { key:'rof', label:'Fire Rate +1/s', apply:p=>{p.fireRate+=1;}, desc:'Shoot more often.' },
+      { key:'speed', label:'Bullet Speed +2', apply:p=>{p.bulletSpeed+=2;}, desc:'Bullets travel faster.' },
+      { key:'spread', label:'Twin Shot', apply:p=>{ if(!p.twin){ p.twin=true; p.shoot = function(){ this.cooldown = 1/this.fireRate; const off=7; world.bullets.push(new Bullet(this.x-off, this.y - this.h/2, -0.6, -this.bulletSpeed, this.damage)); world.bullets.push(new Bullet(this.x+off, this.y - this.h/2, 0.6, -this.bulletSpeed, this.damage)); audio.beep(900,0.04,0.05);} } }, desc:'Two bullets per shot.' },
+      { key:'pierce', label:'Piercing Rounds', apply:p=>{ p.pierce = (p.pierce||0)+1; }, desc:'Bullets pass through 1 extra enemy.' },
+    ];
+
+    function showUpgrade(){
+      upgradeOptions.innerHTML = '';
+      const pool = [...upgrades];
+      // pick 3 random
+      for(let i=0;i<3;i++){
+        const idx = Math.floor(Math.random()*pool.length);
+        const up = pool.splice(idx,1)[0];
+        const div = document.createElement('div');
+        div.className='option';
+        div.innerHTML = `<strong>${up.label}</strong><br/><small>${up.desc}</small>`;
+        div.onclick = ()=>{ up.apply(world.player); hideUpgrade(); };
+        upgradeOptions.appendChild(div);
+      }
+      upgradeOverlay.style.display='flex';
+      paused = true;
+    }
+    function hideUpgrade(){ upgradeOverlay.style.display='none'; paused=false; }
+
+    function updateGunStats(){
+      const p = world.player;
+      statsEl.gun.textContent = `DMG ${p.damage} • ROF ${p.fireRate}/s • SPD ${p.bulletSpeed}`;
+    }
+
+    // Game loop
+    let last = 0;
+    function loop(ts){
+      if(!running){ requestAnimationFrame(loop); return; }
+      const dt = Math.min(0.033, (ts - last)/1000 || 0); last = ts;
+      if(!paused) update(dt);
+      draw(dt);
+      requestAnimationFrame(loop);
+    }
+
+    function update(dt){
+      const p = world.player;
+      p.update(dt);
+      // bullets
+      for(const b of world.bullets) b.update(dt);
+      world.bullets = world.bullets.filter(b=> b.y>-20 && b.y<world.height+20 && b.x>-20 && b.x<world.width+20);
+
+      // enemies (owls + feathers)
+      for(const e of world.enemies){ e.update?.(dt); }
+      world.enemies = world.enemies.filter(e=> !e.dead);
+      if(world.boss){ world.boss.update(dt); if(world.boss.dead){ score += 200; audio.beep(120,0.15,0.08); world.boss=null; world.waveCleared=true; } }
+
+      // collisions bullets -> enemies/boss
+      for(const b of world.bullets){
+        // boss
+        if(world.boss){ const dx=b.x-world.boss.x, dy=b.y-world.boss.y; const d=Math.hypot(dx,dy); if(d < world.boss.r){ world.boss.hit?.(b.damage||1); b._hits = (b._hits||0)+1; if(!(world.player.pierce && b._hits<=world.player.pierce)) b.y=-999; }
+        }
+        for(const e of world.enemies){
+          const dx=b.x-e.x, dy=b.y-e.y; const d=Math.hypot(dx,dy);
+          if(d < e.r){ e.hit?.(b.damage||1); b._hits = (b._hits||0)+1; if(!(world.player.pierce && b._hits<=world.player.pierce)) b.y=-999; }
+        }
+      }
+
+      // enemy -> player collisions
+      for(const e of world.enemies){
+        const dx=e.x-p.x, dy=e.y-p.y; if(Math.hypot(dx,dy) < e.r+16){
+          e.dead=true; damagePlayer();
+        }
+      }
+      if(world.boss){
+        // boss body
+        if(Math.hypot(world.boss.x-p.x, world.boss.y-p.y) < world.boss.r+16){ damagePlayer(1); }
+      }
+      // feathers (treated inside enemies array already), but check damage when they cross player
+      for(const e of world.enemies){ if(e instanceof EnemyFeather){ if(Math.hypot(e.x-p.x, e.y-p.y)< e.r+12){ e.dead=true; damagePlayer(); } } }
+
+      // check wave clear
+      if(!world.boss && world.enemies.filter(e=> e instanceof Owl).length===0 && !world.waveCleared){
+        // spawn boss
+        spawnBoss();
+      }
+      if(!world.boss && world.enemies.length===0 && !gameOver){
+        // level up
+        level++; world.waveCleared=true; paused=true; showUpgrade();
+      }
+
+      updateHUD();
+      updateGunStats();
+    }
+
+    function damagePlayer(n=1){
+      audio.beep(120,0.08,0.06);
+      world.lives -= n; statsEl.lives.textContent = world.lives;
+      explode(world.player.x, world.player.y, 0.8);
+      if(world.lives<=0){ endGame(); }
+    }
+
+    function updateHUD(){
+      statsEl.score.textContent = score;
+      statsEl.level.textContent = level;
+      statsEl.lives.textContent = world.lives;
+    }
+
+    function draw(dt){
+      // Clear
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      // Background
+      drawRoad(dt);
+
+      // Player path glow
+      ctx.save();
+      const grad = ctx.createLinearGradient(0, world.height, 0, 0);
+      grad.addColorStop(0, 'rgba(86,163,255,0.05)');
+      grad.addColorStop(1, 'rgba(86,163,255,0)');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, world.width, world.height);
+      ctx.restore();
+
+      // Entities
+      for(const e of world.enemies) e.draw?.();
+      world.boss?.draw?.();
+      world.player.draw();
+      for(const b of world.bullets) b.draw();
+      for(const p of world.particles){ p.update(dt); p.draw(); }
+      world.particles = world.particles.filter(p=>!p.dead);
+
+      // Tips
+      if(!paused && performance.now()%3000<30){
+        ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.font='12px system-ui'; ctx.fillText('Pro tip: Upgrades stack!', 12, world.height-16);
+      }
+    }
+
+    // Controls
+    const pauseBtn = document.getElementById('pauseBtn');
+    pauseBtn.onclick = ()=>{ paused=!paused; pauseBtn.textContent = paused? '▶️ Resume' : '⏸️ Pause'; };
+
+    window.addEventListener('keydown', e=>{
+      if(e.repeat) return;
+      if(['ArrowLeft','a','A'].includes(e.key)) KEY.left=true;
+      if(['ArrowRight','d','D'].includes(e.key)) KEY.right=true;
+      if(e.code==='Space'){ KEY.shoot=true; audio.init(); e.preventDefault(); }
+      if(e.key==='p' || e.key==='P'){ paused=!paused; pauseBtn.textContent = paused? '▶️ Resume' : '⏸️ Pause'; }
+    }, {passive:false});
+    window.addEventListener('keyup', e=>{
+      if(['ArrowLeft','a','A'].includes(e.key)) KEY.left=false;
+      if(['ArrowRight','d','D'].includes(e.key)) KEY.right=false;
+      if(e.code==='Space') KEY.shoot=false;
+    });
+
+    // Touch controls
+    const leftBtn = document.getElementById('leftBtn');
+    const rightBtn = document.getElementById('rightBtn');
+    const shootBtn = document.getElementById('shootBtn');
+
+    function bindHold(btn, on, off){
+      const start = (e)=>{ e.preventDefault(); on(); audio.init(); };
+      const end = (e)=>{ e.preventDefault(); off(); };
+      btn.addEventListener('touchstart', start, {passive:false});
+      btn.addEventListener('touchend', end, {passive:false});
+      btn.addEventListener('touchcancel', end, {passive:false});
+      btn.addEventListener('mousedown', start);
+      btn.addEventListener('mouseup', end);
+      btn.addEventListener('mouseleave', end);
+    }
+
+    let autoFireTouch = false;
+    bindHold(leftBtn, ()=>KEY.left=true, ()=>KEY.left=false);
+    bindHold(rightBtn, ()=>KEY.right=true, ()=>KEY.right=false);
+    bindHold(shootBtn, ()=>{ autoFireTouch=true; }, ()=>{ autoFireTouch=false; });
+
+    // Start button
+    document.getElementById('startBtn').onclick = ()=>{ startOverlay.style.display='none'; startGame(); };
+
+    function startGame(){
+      running = true; paused = false; gameOver=false; score=0; level=1; world.lives=3; world.bullets=[]; world.enemies=[]; world.particles=[]; world.boss=null;
+      world.player = new Player();
+      spawnWave();
+      updateHUD(); updateGunStats();
+      requestAnimationFrame(loop);
+    }
+
+    function endGame(){
+      gameOver = true; paused = true; running = false;
+      startOverlay.style.display='flex';
+      startOverlay.querySelector('h1').textContent = 'Game Over';
+      startOverlay.querySelector('p').innerHTML = `Final Score: <strong>${score}</strong><br/>Tap <em>Start</em> to try again.`;
+    }
+
+    // Focus
+    window.addEventListener('blur', ()=>{ paused=true; pauseBtn.textContent='▶️ Resume'; });
+
+    // Initialize canvas internal size to device pixel ratio for crispness
+    function scaleForDPR(){
+      const dpr = Math.max(1, Math.min(2, window.devicePixelRatio||1));
+      const w = 480, h = 800;
+      canvas.width = Math.floor(w*dpr);
+      canvas.height= Math.floor(h*dpr);
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      // World space remains 480x800
+    }
+    scaleForDPR();
+
+  })();
+  </script>
+</body>
+</html>
